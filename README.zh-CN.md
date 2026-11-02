@@ -4,7 +4,7 @@
 
 老师现场出题，海豹用动画讲解。第一组分镜准备好，3D 教室里的大屏就能开播。
 
-[![GitHub](https://img.shields.io/badge/GitHub-JWM0203%2Flive--classroom-163651?style=flat-square&logo=github)](https://github.com/JWM0203/live-classroom) [![MIT](https://img.shields.io/badge/license-MIT-19775e?style=flat-square)](LICENSE) [![Node](https://img.shields.io/badge/Node.js-22.6%2B-377490?style=flat-square)](package.json)
+[![GitHub](https://img.shields.io/badge/GitHub-JWM0203%2Flive--classroom-163651?style=flat-square&logo=github)](https://github.com/JWM0203/live-classroom) [![MIT](https://img.shields.io/badge/license-MIT-19775e?style=flat-square)](LICENSE) [![Node](https://img.shields.io/badge/Node.js-22.6%2B-377490?style=flat-square)](package.json) [![小红书图文介绍：给老师的AI互动课堂，开源了](https://img.shields.io/badge/小红书-项目介绍-ff2442?style=flat-square&logo=xiaohongshu&logoColor=white)](https://www.xiaohongshu.com/discovery/item/6ae806f900000000150075e5?source=webshare&xhsshare=pc_web&xsec_token=ABMMyfpiNFVbptP3eFqy6ntEkWwJA55IpQe7PoWdVUSbA=&xsec_source=pc_share)
 
 **简体中文** · [English](README.md) · [试玩](#先播一段) · [实时生成](#现场出题)
 

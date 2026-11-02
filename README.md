@@ -4,7 +4,7 @@
 
 Give Seal a question. Watch the first scenes in a 3D classroom while the rest of the lesson renders.
 
-[![GitHub](https://img.shields.io/badge/GitHub-JWM0203%2Flive--classroom-163651?style=flat-square&logo=github)](https://github.com/JWM0203/live-classroom) [![MIT](https://img.shields.io/badge/license-MIT-19775e?style=flat-square)](LICENSE) [![Node](https://img.shields.io/badge/Node.js-22.6%2B-377490?style=flat-square)](package.json)
+[![GitHub](https://img.shields.io/badge/GitHub-JWM0203%2Flive--classroom-163651?style=flat-square&logo=github)](https://github.com/JWM0203/live-classroom) [![MIT](https://img.shields.io/badge/license-MIT-19775e?style=flat-square)](LICENSE) [![Node](https://img.shields.io/badge/Node.js-22.6%2B-377490?style=flat-square)](package.json) [![Read the project introduction on Xiaohongshu](https://img.shields.io/badge/Xiaohongshu-Project%20intro-ff2442?style=flat-square&logo=xiaohongshu&logoColor=white)](https://www.xiaohongshu.com/discovery/item/6ae806f900000000150075e5?source=webshare&xhsshare=pc_web&xsec_token=ABMMyfpiNFVbptP3eFqy6ntEkWwJA55IpQe7PoWdVUSbA=&xsec_source=pc_share)
 
 **English** · [简体中文](README.zh-CN.md) · [Try the sample](#play-the-sample) · [Generate a lesson](#teach-a-new-topic)
 
