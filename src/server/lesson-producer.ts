@@ -1,25 +1,25 @@
 import "server-only";
 
 import { ApiError, fal } from "@fal-ai/client";
-import { isRecord, toLessonStepId, toPrompt } from "@/lib/classroom-boundaries";
+import { isRecord, toPrompt } from "@/lib/classroom-boundaries";
 import {
-  TEACHER,
   CLASSROOM_CONFIG,
   LESSON_PLANNER_CONFIG,
   sceneCountForDuration,
   compileH3ScenePrompt,
+  lessonPlannerSystemPrompt,
 } from "@/lib/classroom-config";
 import type {
   LessonDurationSeconds,
   LessonLedger,
   LessonPlan,
-  LessonStep,
   PreparationResult,
   Prompt,
   ScenePurpose,
   ValidatedScenePlan,
 } from "@/lib/classroom-types";
-import { plannerProgressionRole } from "@/server/progression-role";
+import { languageOfNarration, resolveLessonLanguage, type LessonLanguage } from "@/lib/lesson-language";
+import { parseInitialLesson, preparationPrompt } from "@/server/lesson-plan-parser";
 
 type PlannerRoute =
   | Readonly<{ kind: "gemini"; label: string }>
@@ -40,6 +40,13 @@ const PLANNER_TIMEOUT_MS = 45_000;
 function envKey(name: string): string | null {
   const value = process.env[name]?.trim();
   return value ? value : null;
+}
+
+// CLASSROOM_LANGUAGE picks the language new lessons are planned and narrated in (default zh-CN).
+// Compiling a scene uses the language its narration is actually written in, so replaying or
+// re-compiling an archived English lesson never gets a Mandarin instruction.
+export function lessonLanguage(): LessonLanguage {
+  return resolveLessonLanguage(process.env.CLASSROOM_LANGUAGE);
 }
 
 function plannerRoutes(): readonly PlannerRoute[] {
@@ -90,26 +97,6 @@ type SceneDraft = Readonly<{
   summary: string;
   visualAction: string;
 }>;
-
-function requiredString(record: Record<string, unknown>, field: string): string {
-  const value = record[field];
-  if (typeof value !== "string" || !value.trim()) {
-    throw new Error(`The lesson planner omitted ${field}`);
-  }
-  return value.trim();
-}
-
-function jsonObject(value: string): Record<string, unknown> {
-  const cleaned = value
-    .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/, "");
-  const parsed: unknown = JSON.parse(cleaned);
-  if (!isRecord(parsed)) {
-    throw new Error("The lesson planner did not return a JSON object");
-  }
-  return parsed;
-}
 
 function parsePlannerResponse(value: unknown): PlannerOutput {
   if (!isRecord(value) || !isRecord(value.data) || typeof value.data.output !== "string") {
@@ -239,130 +226,6 @@ function repairBlock(error: unknown): string {
   }\nReturn a fresh, complete object.\n`;
 }
 
-function parseSteps(input: {
-  record: Record<string, unknown>;
-  count: number;
-}): readonly LessonStep[] {
-  if (!Array.isArray(input.record.steps) || input.record.steps.length !== input.count) {
-    throw new Error(`The lesson planner must return exactly ${input.count} steps`);
-  }
-  return input.record.steps.map((value, index) => {
-    if (!isRecord(value)) {
-      throw new Error("The lesson planner returned an invalid step");
-    }
-    const position = index + 1;
-    const concept = requiredString(value, "concept");
-    const optionalString = (field: string, fallback: string) => {
-      const candidate = value[field];
-      return typeof candidate === "string" && candidate.trim() ? candidate.trim() : fallback;
-    };
-    return {
-      id: toLessonStepId(`step-${position}`),
-      position,
-      role: plannerProgressionRole({
-        value: value.role,
-        position,
-        totalPositions: input.count,
-      }),
-      title: optionalString("title", concept.length > 60 ? `${concept.slice(0, 57)}…` : concept),
-      teachingGoal: optionalString("teachingGoal", concept),
-      narration: requiredString(value, "narration"),
-      concept,
-      summary: optionalString("summary", concept),
-      visualAction: requiredString(value, "visualAction"),
-      required: value.required !== false,
-    };
-  });
-}
-
-function preparationPrompt(
-  topic: string,
-  sceneCount: number,
-  repair: string,
-): string {
-  return `Design one continuous ${sceneCount * CLASSROOM_CONFIG.clipDurationSeconds}-second visual lesson about:\n${topic}\n${repair}
-Return only JSON:
-{
-  "title":"short playful lesson title",
-  "bigQuestion":"the precise question this lesson answers",
-  "suggestedTopics":["related follow-up question","related follow-up question","related follow-up question"],
-  "steps":[
-    {"role":"hook|foundation|mechanism|example|connection|misconception|application|transition|synthesis|recap","narration":"one relaxed line spoken in this beat","concept":"the exact fact delivered","visualAction":"one specific animated demonstration"}
-  ]
-}
-
-Requirements:
-- Exactly ${sceneCount} ordered steps for ${sceneCount} consecutive five-second scenes.
-- This is one lesson arc, not ${sceneCount} miniature versions of the whole lesson.
-- Start with a hook, build foundations and mechanisms, use examples and applications, correct a misconception, synthesize, and end with a recap.
-- Write the narration, concept, and visual action for every beat now. No later LLM call will rewrite individual scenes.
-- Each beat must advance the previous beat and fit one visual demonstration with narration that can be spoken naturally within five seconds.
-- The narration is the teacher's own spoken words, in first person, addressed to the learner. The teacher never says his own name, never refers to himself, the show, the classroom, or how this video was made, and never claims credit for the topic (no "Tung's model", "Tung creates").
-- In visualAction, the teacher is a cartoon character named ${TEACHER.name}: refer to the teacher only by that name, never describe the teacher's appearance, clothing, or props, and never add other characters.
-- Vary staging, diagrams, camera distance, and editorial cuts across adjacent beats.
-- Do not repeat narration, openings, or visual actions.
-- Use reinforcement beats where the longer duration benefits from breathing room.
-- Include exactly three distinct, natural follow-up lesson questions in suggestedTopics. They should deepen or branch from this lesson without repeating its topic.
-- Be accurate for a curious general audience.
-- Output the JSON immediately with no preamble or analysis.`;
-}
-
-function fallbackSuggestedTopics(input: {
-  topic: string;
-  title: string;
-  bigQuestion: string;
-}): readonly [string, string, string] {
-  const fit = (value: string) => value.trim().slice(0, 500);
-  return [
-    fit(`How does ${input.title} show up in everyday life?`),
-    fit(`What is a common misconception about ${input.topic}?`),
-    fit(`What should I understand next after learning: ${input.bigQuestion}`),
-  ];
-}
-
-function suggestedTopicsOf(
-  value: unknown,
-  fallback: readonly [string, string, string],
-): readonly [string, string, string] {
-  if (!Array.isArray(value) || value.length !== 3) return fallback;
-  const topics = value.map((item) => (typeof item === "string" ? item.trim() : ""));
-  if (
-    topics.some((topic) => topic.length < 8 || topic.length > 500) ||
-    new Set(topics.map((topic) => topic.toLowerCase())).size !== 3
-  ) {
-    return fallback;
-  }
-  return [topics[0]!, topics[1]!, topics[2]!];
-}
-
-function parseInitialLesson(input: {
-  topic: string;
-  durationSeconds: LessonDurationSeconds;
-  output: string;
-  latencyMs: number;
-  preparedBy: string;
-}): LessonPlan {
-  const record = jsonObject(input.output);
-  const targetSceneCount = sceneCountForDuration(input.durationSeconds);
-  const steps = parseSteps({ record, count: targetSceneCount });
-  const title = requiredString(record, "title");
-  const bigQuestion = requiredString(record, "bigQuestion");
-  return {
-    topic: input.topic,
-    title,
-    bigQuestion,
-    durationSeconds: input.durationSeconds,
-    targetSceneCount,
-    steps,
-    preparedBy: input.preparedBy,
-    preparationLatencyMs: input.latencyMs,
-    suggestedTopics: suggestedTopicsOf(
-      record.suggestedTopics,
-      fallbackSuggestedTopics({ topic: input.topic, title, bigQuestion }),
-    ),
-  };
-}
-
 export async function prepareLesson(input: {
   topic: string;
   durationSeconds: LessonDurationSeconds;
@@ -370,6 +233,7 @@ export async function prepareLesson(input: {
 }): Promise<PreparationResult> {
   const startedAtMs = Date.now();
   const sceneCount = sceneCountForDuration(input.durationSeconds);
+  const language = lessonLanguage();
   let firstError: unknown = null;
   let repairError: unknown = null;
   const routes = plannerRoutes();
@@ -379,9 +243,8 @@ export async function prepareLesson(input: {
     try {
       const response = await callPlanner({
         falKey: input.falKey,
-        prompt: preparationPrompt(input.topic, sceneCount, repairBlock(repairError)),
-        systemPrompt:
-          "You are a fast, accurate curriculum designer. Return only the requested JSON and distribute one lesson across distinct short visual beats.",
+        prompt: preparationPrompt(input.topic, sceneCount, repairBlock(repairError), language),
+        systemPrompt: lessonPlannerSystemPrompt(language),
         maxTokens: LESSON_PLANNER_CONFIG.preparationMaxTokens,
         route,
       });
@@ -392,6 +255,7 @@ export async function prepareLesson(input: {
           output: response.output,
           latencyMs: Date.now() - startedAtMs,
           preparedBy: response.preparedBy,
+          language,
         });
         return {
           ok: true,
@@ -429,7 +293,12 @@ function appendRecent(items: readonly string[], value: string): readonly string[
 }
 
 function compileH3Prompt(draft: SceneDraft, sceneNumber: number): Prompt {
-  return toPrompt(compileH3ScenePrompt({ sceneNumber, visualAction: draft.visualAction, narration: draft.narration }));
+  return toPrompt(
+    compileH3ScenePrompt(
+      { sceneNumber, visualAction: draft.visualAction, narration: draft.narration },
+      languageOfNarration(draft.narration),
+    ),
+  );
 }
 
 export function compileLessonScene(input: {

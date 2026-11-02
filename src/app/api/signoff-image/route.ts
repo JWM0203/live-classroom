@@ -1,3 +1,5 @@
+import { compileSignoffImagePrompt } from "@/lib/classroom-config";
+
 export const runtime = "nodejs";
 
 declare global {
@@ -14,7 +16,7 @@ async function generate(topic: string): Promise<Buffer | null> {
   const key = process.env.OPENAI_API_KEY?.trim();
   if (!key) return null;
   const model = process.env.SIGNOFF_IMAGE_MODEL?.trim() || "gpt-image-2";
-  const prompt = `A finished, polished animation title card from a 1970s educational television cartoon, closing a lesson about: ${topic}. Wide 16:9 composition depicting one iconic, instantly readable scene from that topic. Clean confident ink outlines, rich flat cel paint in muted mustard, rust, avocado, and cream, soft paper-grain texture, gentle analog film warmth. Charming, well-drawn, professional Saturday-morning-cartoon quality with appealing shapes and clear silhouettes. Leave calm, uncluttered space near the center for overlaid text. No text, letters, numbers, or logos anywhere in the image.`;
+  const prompt = compileSignoffImagePrompt(topic);
   const response = await fetch("https://api.openai.com/v1/images/generations", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${key}` },

@@ -1,5 +1,5 @@
 // Prints fal's rewritten ("expanded") H3 prompt for every scene of a session still held by the dev server,
-// plus which parts of the Tung spec survived the rewrite.
+// plus which cues from the seal spec survived the rewrite (a text check, not visual validation).
 // Usage: node scripts/expanded-prompts.mjs <sessionId> [port]
 const [sessionId, port = "3000"] = process.argv.slice(2);
 if (!sessionId) throw new Error("usage: node scripts/expanded-prompts.mjs <sessionId> [port]");
@@ -11,15 +11,15 @@ const scenes = payload.outcome?.snapshot?.scenes ?? [];
 if (scenes.length === 0) throw new Error(payload.error ?? "no scenes in this session (restarted server?)");
 
 const features = {
-  nose: /nose/i,
-  cheeks: /cheek/i,
-  teeth: /teeth/i,
-  irises: /iris/i,
-  feet: /feet|toes/i,
-  grain: /grain strok/i,
-  bat: /\bbat\b/i,
-  "no clothing": /no clothing|no tie|no hat/i,
-  accent: /American/i,
+  seal: /seal/i,
+  flippers: /flipper/i,
+  tail: /tail flukes?/i,
+  fur: /fur/i,
+  muzzle: /muzzle/i,
+  whiskers: /whisker/i,
+  "no wings": /no wings|without wings/i,
+  "no clothing": /no clothing|wears no clothing/i,
+  voice: /Mandarin|Putonghua/i,
 };
 const header = ["scene", "shots", ...Object.keys(features)].join(" | ");
 console.log(header);

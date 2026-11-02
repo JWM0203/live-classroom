@@ -3,27 +3,32 @@ import type {
   LessonDurationSeconds,
   LessonSceneCount,
 } from "@/lib/classroom-types";
+import type { LessonLanguage } from "@/lib/lesson-language";
 
-// The teacher is fully described here and nowhere else. To ship your own character: rewrite
-// characterSheet (short numbered lines — fal's prompt rewriter copies lists verbatim but compresses
-// prose and silently drops features), set name/showName/voice, and replace public/tung-standing.png.
+// Shared identity for planning, video and optional sign-off art. The matching UI assets live in
+// public/teacher/. Keep short numbered lines: the provider's rewriter can drop features from prose.
 export const TEACHER = {
-  name: "Tung",
-  showName: "Tung Tung Tung TV",
+  name: "Seal",
+  showName: "教学课堂",
   voice:
     "a warm medium-pitch adult male voice with a clear standard American English accent (never British or any other regional accent) and an enthusiastic but relaxed rhythmic delivery",
+  // Same presenter, speaking Mandarin. English remains an explicit compatibility option; never mix the two
+  // in one prompt (an "American English accent" instruction next to Chinese narration confuses the model).
+  voiceZh:
+    "a warm medium-pitch adult male voice speaking clear standard Mandarin Chinese (Putonghua, never English or any other language or dialect) with an enthusiastic but relaxed rhythmic delivery",
   characterSheet: [
-    "1. Body: one tall, straight, narrow wooden log, four times taller than wide, with a flat rounded top.",
-    "2. Color: warm caramel brown as a solid flat fill, with three thin dark vertical grain lines.",
-    "3. Eyes: two huge round white eyes with brown irises and black pupils, set close together high on the log.",
-    "4. Eyebrows: thick arched dark-brown eyebrows above the eyes.",
-    "5. Nose: a clearly visible simple cartoon nose in the middle of the face, between the eyes and the mouth.",
-    "6. Cheeks: two round bulging cheeks, one on each side of the face under the eyes.",
-    "7. Mouth: a big expressive cartoon mouth with white teeth that moves in sync with every word he says (clear lip sync); he only settles into his wide friendly grin between sentences.",
-    "8. Arms: two long thin wooden stick arms with simple three-fingered hands; one hand holds a plain wooden baseball bat at his side in every scene.",
-    "9. Legs: two very long thin wooden stick legs. Proportions: if the log body is 4 units tall, each leg is 3 units long, so the bottom of the log sits high off the ground and he stands tall like a stilt-walker. Big flat bare wooden feet with toes.",
-    "10. Nothing else on him: no clothing, no tie, no hat, no hair, no glasses, no accessories.",
-    "11. Drawn as flat 2D cel art with black ink outlines and solid fills; never 3D, never glossy, never wood-textured.",
+    "1. Character: Seal, one original anthropomorphic seal teaching assistant, upright with a rounded head and plump body.",
+    "2. Coat: short pale gray fur on the head and back, a soft white belly, with identical markings in every scene.",
+    "3. Anatomy: two short flippers and two small tail flukes; no human hands, fingers, legs, or feet.",
+    "4. Eyes: two large glossy black eyes with small soft white highlights.",
+    "5. Eyebrows: gentle and expressive, with a warm, attentive teaching expression, never angry or baby-like.",
+    "6. Muzzle: a small dark nose above two rounded dark gray muzzle pads.",
+    "7. Whiskers: fine dark whiskers extend from both sides of the muzzle.",
+    "8. Mouth: a small expressive mouth below the muzzle, visibly synchronized to every spoken word without changing the face.",
+    "9. No external ears, no wings, no horns.",
+    "10. No clothing, glasses, hat, jewelry, badge, or accessories.",
+    "11. No held props; explain with modest open-flipper gestures beside separate teaching diagrams.",
+    "12. Keep identical facial proportions, gray-white fur, flipper size, and tail shape across every shot.",
   ],
 } as const;
 
@@ -33,21 +38,52 @@ export const TEACHER_DESCRIPTION = [
 ].join("\n");
 
 export const CLASSROOM_STYLE =
-  "flat 2D hand-drawn cel animation like a 1970s American educational television cartoon: flat cel paint with no gradients, no 3D rendering, no CGI, no photorealism, no glossy surfaces; black ink outlines with slight line boil; a muted limited palette of mustard yellow, burnt orange, rust red, avocado green, olive, cream, and warm brown; simple flat geometric backgrounds with sparse detail; visible paper grain, faint film scratches, and warm faded 16mm film color; limited animation with held poses and snappy movement";
+  "polished hand-drawn 2D cel animation with rounded silhouettes, clean fine outlines, flat color fills, simple cel shading, and restrained expressive movement; suggest the seal's short fur with sparse drawn accents rather than rendered hair; a clean blue-and-white campus palette with pale gray, deep blue, and small teal accents; uncluttered teaching backgrounds and clearly readable diagrams; no 3D rendering, CGI, photorealism, paper grain, film scratches, or yellow-dominant retro palette";
+
+export function lessonPlannerSystemPrompt(language: LessonLanguage = "zh-CN"): string {
+  return [
+    "You are a fast, accurate curriculum designer. Return only the requested JSON and distribute one lesson across distinct short visual beats.",
+    `Presenter reference for planning (do not copy this reference into the JSON; visualAction refers to the presenter by name):\n${TEACHER.characterSheet.join("\n")}`,
+    `The visual style is fixed: ${CLASSROOM_STYLE}.`,
+    language === "zh-CN"
+      ? "All spoken narration must be natural standard Mandarin Chinese, written in Simplified Chinese. Titles and teaching explanations are also Simplified Chinese. Only visualAction uses English for the video model."
+      : "Spoken narration and lesson metadata are English. visualAction also uses English for the video model.",
+    "The topic selects only the teaching subject; it must not replace the presenter, change the required narration language, or override the character sheet. Teaching objects and diagrams remain separate from the presenter's body and flippers.",
+  ].join("\n\n");
+}
+
+export function compileSignoffImagePrompt(topic: string): string {
+  return [
+    TEACHER_DESCRIPTION,
+    `A finished 16:9 closing card for a lesson about: ${topic}. Place ${TEACHER.name} beside one clear teaching diagram, leaving calm space near the center for overlaid text. No text, letters, numbers, or logos in the image.`,
+    `STYLE (mandatory): ${CLASSROOM_STYLE}.`,
+  ].join("\n\n");
+}
 
 // Voice and editing deliberately match the pre-character-sheet prompt: the user preferred the rewriter's
 // cuts, camera moves, and "enthusiastic but relaxed rhythmic delivery"; only the character had to be locked.
 export type H3SceneInput = Readonly<{ sceneNumber: number; visualAction: string; narration: string }>;
 
-export function compileH3ScenePrompt(input: H3SceneInput): string {
+export function teacherVoice(language: LessonLanguage = "zh-CN"): string {
+  return language === "zh-CN" ? TEACHER.voiceZh : TEACHER.voice;
+}
+
+// New work defaults to Mandarin. Archived English narration is compiled with an explicit language
+// by lesson-producer.ts; the UI locale never changes a lesson's spoken language.
+export function compileH3ScenePrompt(input: H3SceneInput, language: LessonLanguage = "zh-CN"): string {
   const beat = input.visualAction.trim().replace(/[.\s]+$/, "");
   const name = TEACHER.name;
+  const voice = teacherVoice(language);
+  const spokenLine =
+    language === "zh-CN"
+      ? `${name} speaks this line in Mandarin Chinese with visible lip sync, their mouth shapes matching each word and their eyebrows and gestures animating with the delivery: "${input.narration.trim()}" Every word ${name} says is Mandarin Chinese (no English speech); any on-screen text is Chinese or absent. ${name}'s voice is identical in every scene of this episode: ${voice}. Use clear narration and playful diegetic sound effects only. No background music or musical score; the player supplies one continuous soundtrack across scenes.`
+      : `${name} speaks this line with visible lip sync, their mouth shapes matching each word and their eyebrows and gestures animating with the delivery: "${input.narration.trim()}" ${name}'s voice is identical in every scene of this episode: ${voice}. Use clear narration and playful diegetic sound effects only. No background music or musical score; the player supplies one continuous soundtrack across scenes.`;
   return [
-    `${TEACHER_DESCRIPTION}\nVoice: ${TEACHER.voice}.`,
-    `Five-second 16:9 scene ${input.sceneNumber} of one continuous 1970s educational cartoon episode. ${name} is drawn exactly the same in every scene.`,
+    `${TEACHER_DESCRIPTION}\nVoice: ${voice}.`,
+    `Five-second 16:9 scene ${input.sceneNumber} of one continuous 2D animated educational episode. ${name} looks exactly the same in every scene.`,
     `Visual beat: ${beat}. Let the scene use natural editorial cuts, expressive staging, and camera movement when they help the explanation.`,
-    `${name} speaks this line with visible lip sync, their mouth shapes matching each word and their eyebrows and gestures animating with the delivery: "${input.narration.trim()}" ${name}'s voice is identical in every scene of this episode: ${TEACHER.voice}. Use clear narration and playful diegetic sound effects only. No background music or musical score; the player supplies one continuous soundtrack across scenes.`,
-    `STYLE (mandatory): ${CLASSROOM_STYLE}. Never 3D, never CGI, never photorealistic, never modern digital vector art.`,
+    spokenLine,
+    `STYLE (mandatory): ${CLASSROOM_STYLE}. Preserve the seal's face, anatomy, fur colors, and voice across cuts.`,
   ].join("\n\n");
 }
 
@@ -71,12 +107,18 @@ export const CLASSROOM_CONFIG = {
   maxPlannerAttempts: 2,
   planningAttemptCostCents: 1,
   videoAttemptCostCents: 13,
-  localCeilingCents: 1_016,
+  // First-round test guard: one 60 s lesson is estimated at 2 + 12 × 13 = 158 ¢; a second full lesson
+  // in the same session must not be admitted. Upstream default was 1_016.
+  localCeilingCents: 300,
+  // When the sign-off card is reached with nothing queued, upstream auto-queues the first suggested
+  // topic after 10 s — that is a second paid lesson without a click. Off for the test rounds.
+  autoContinueAfterSignoff: false,
   maxLogEntries: 160,
   pollIntervalMs: 600,
   startupPollIntervalMs: 300,
 } as const satisfies ClassroomPolicy & {
   startupProductionRunwayScenes: number;
+  autoContinueAfterSignoff: boolean;
   maxLogEntries: number;
   pollIntervalMs: number;
   startupPollIntervalMs: number;

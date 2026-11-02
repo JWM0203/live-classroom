@@ -1,8 +1,11 @@
+import { CREATE_SESSION_ERROR_CODES, isSessionMode } from "@/lib/classroom-contract";
+import type { SessionMode } from "@/lib/classroom-contract";
 import type {
   CaptionCue,
   ClassroomApiResponse,
   ClassroomCommand,
   ClassroomMetrics,
+  ClassroomModeName,
   ClassroomPhase,
   ClassroomPolicy,
   ClassroomSessionId,
@@ -130,11 +133,36 @@ function topicOf(value: unknown): string {
   return topic;
 }
 
-export function parseCreateClassroomRequest(value: unknown): {
+/**
+ * A rejected request that already knows which API error code belongs to it, so the route can
+ * answer `MODE_REQUIRED` without re-inspecting the body.
+ */
+export class ClassroomRequestError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ClassroomRequestError";
+  }
+}
+
+export type CreateClassroomRequest = Readonly<{
   sessionId: ClassroomSessionId;
-} {
+  /** Fixed for the life of the session: a session is either a replay or a live lesson. */
+  mode: SessionMode;
+}>;
+
+export function parseCreateClassroomRequest(value: unknown): CreateClassroomRequest {
   const record = recordOf(value, "create request");
-  return { sessionId: toClassroomSessionId(stringOf(record.sessionId, "session id")) };
+  const sessionId = toClassroomSessionId(stringOf(record.sessionId, "session id"));
+  if (!isSessionMode(record.mode)) {
+    throw new ClassroomRequestError(
+      CREATE_SESSION_ERROR_CODES.modeRequired,
+      'The create request needs { "mode": "replay" | "live" }.',
+    );
+  }
+  return { sessionId, mode: record.mode };
 }
 
 function parsePlaybackReport(value: unknown): PlaybackReport {
@@ -176,12 +204,17 @@ export function parseClassroomCommand(value: unknown): ClassroomCommand {
   const record = recordOf(value, "classroom command");
   const id = toCommandId(stringOf(record.id, "command id"));
   if (record.kind === "start") {
+    const recordingId =
+      typeof record.recordingId === "string" && record.recordingId.trim()
+        ? toClassroomSessionId(record.recordingId.trim())
+        : undefined;
     return {
       kind: "start",
       id,
       topic: topicOf(record.topic),
       durationSeconds: durationOf(record.durationSeconds),
       atMs: integerOf(record.atMs, "command time"),
+      ...(recordingId ? { recordingId } : {}),
     };
   }
   if (record.kind === "queue-lesson") {
@@ -236,12 +269,19 @@ function parseStep(value: unknown): LessonStep {
   };
 }
 
-function parseLessonPlan(value: unknown): LessonPlan {
+// A lesson is as long as its plan says. A 60 s live lesson is still twelve beats, but a replayed
+// single clip is a one-beat lesson, so the only rule left is "one step per planned scene".
+export function parseLessonPlan(value: unknown): LessonPlan {
   const record = recordOf(value, "lesson plan");
-  const durationSeconds = durationOf(record.durationSeconds);
+  const durationSeconds = numberOf(record.durationSeconds, "durationSeconds");
+  if (durationSeconds <= 0) throw new Error("durationSeconds must be greater than zero");
   const targetSceneCount = integerOf(record.targetSceneCount, "target scene count");
-  if (targetSceneCount !== 12 && targetSceneCount !== 24) {
-    throw new Error("target scene count must be 12 or 24");
+  if (targetSceneCount < 1) throw new Error("target scene count must be at least 1");
+  const steps = arrayOf(record.steps, "lesson steps", parseStep);
+  if (steps.length !== targetSceneCount) {
+    throw new Error(
+      `lesson plan has ${steps.length} steps but a target scene count of ${targetSceneCount}`,
+    );
   }
   return {
     topic: nonEmptyStringOf(record.topic, "lesson topic"),
@@ -249,7 +289,7 @@ function parseLessonPlan(value: unknown): LessonPlan {
     bigQuestion: nonEmptyStringOf(record.bigQuestion, "big question"),
     durationSeconds,
     targetSceneCount,
-    steps: arrayOf(record.steps, "lesson steps", parseStep),
+    steps,
     preparedBy: nonEmptyStringOf(record.preparedBy, "planner model"),
     preparationLatencyMs: numberOf(record.preparationLatencyMs, "preparation latency"),
     suggestedTopics: parseSuggestedTopics(record.suggestedTopics),
@@ -388,6 +428,11 @@ function parsePlayback(value: unknown): PlaybackState {
   throw new Error("Unknown playback state");
 }
 
+function parseModeName(value: unknown): ClassroomModeName {
+  if (value === "live" || value === "replay") return value;
+  throw new Error("Unknown classroom mode");
+}
+
 function parsePhase(value: unknown): ClassroomPhase {
   if (value === "idle" || value === "preparing" || value === "priming" || value === "live" || value === "buffering" || value === "draining" || value === "complete") return value;
   throw new Error("Unknown classroom phase");
@@ -479,6 +524,8 @@ function parseSnapshot(value: unknown): ClassroomSnapshot {
     epoch: integerOf(record.epoch, "snapshot epoch"),
     configured: booleanOf(record.configured, "configured"),
     fixture: booleanOf(record.fixture, "fixture"),
+    mode: parseModeName(record.mode),
+    paidAllowed: booleanOf(record.paidAllowed, "paid allowed"),
     phase: parsePhase(record.phase),
     topic: nullableStringOf(record.topic, "topic"),
     lesson: record.lesson === null ? null : parseLessonPlan(record.lesson),

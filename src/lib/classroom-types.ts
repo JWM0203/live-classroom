@@ -6,8 +6,13 @@ export type EffectId = string & { readonly __brand: "EffectId" };
 export type Prompt = string & { readonly __brand: "Prompt" };
 
 export type SceneNumber = number;
+/** What the `start` command may ask a live lesson to run for. Recorded lessons are any length. */
 export type LessonDurationSeconds = 60 | 120;
-export type LessonSceneCount = 12 | 24;
+/** A lesson has as many beats as its plan says: 12 for a 60 s live lesson, 1 for a single clip. */
+export type LessonSceneCount = number;
+
+/** How a session sources clips: paid providers ("live") or saved recordings ("replay"). */
+export type ClassroomModeName = "live" | "replay";
 
 export type CaptionCue = Readonly<{
   startSeconds: number;
@@ -44,7 +49,8 @@ export type LessonPlan = Readonly<{
   topic: string;
   title: string;
   bigQuestion: string;
-  durationSeconds: LessonDurationSeconds;
+  /** Total playing time of the plan. Live lessons use 60 or 120; a replayed clip folder uses 5 × clips. */
+  durationSeconds: number;
   targetSceneCount: LessonSceneCount;
   steps: readonly LessonStep[];
   preparedBy: string;
@@ -103,6 +109,8 @@ export type RenderTimings = Readonly<{
   queueWaitMs: number | null;
   inferenceMs: number | null;
   totalMs: number;
+  /** Time the server spent copying the clip into recordings/ (null when it plays from the provider). */
+  downloadMs?: number | null;
 }>;
 
 type SegmentIdentity = Readonly<{
@@ -230,6 +238,8 @@ export type ClassroomCommand =
       topic: string;
       durationSeconds: LessonDurationSeconds;
       atMs: number;
+      /** Replay only: which recordings/<id> to play; the server default applies when absent. */
+      recordingId?: ClassroomSessionId;
     }>
   | Readonly<{
       kind: "queue-lesson";
@@ -287,6 +297,8 @@ export type ClassroomSnapshot = Readonly<{
   epoch: number;
   configured: boolean;
   fixture: boolean;
+  mode: ClassroomModeName;
+  paidAllowed: boolean;
   phase: ClassroomPhase;
   topic: string | null;
   lesson: LessonPlan | null;

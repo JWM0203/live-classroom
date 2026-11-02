@@ -4,6 +4,8 @@ import {
   toCommandId,
 } from "@/lib/classroom-boundaries";
 import { CLASSROOM_CONFIG } from "@/lib/classroom-config";
+import { t } from "@/lib/i18n";
+import type { SessionMode } from "@/lib/classroom-contract";
 import type {
   ClassroomCommand,
   ClassroomMetrics,
@@ -16,7 +18,7 @@ import type {
 } from "@/lib/classroom-types";
 
 export type ClassroomWorkerRuntime = Readonly<{
-  create(input: { sessionId: ClassroomSessionId }): ClassroomSnapshot;
+  create(input: { sessionId: ClassroomSessionId; mode: SessionMode }): ClassroomSnapshot;
   view(sessionId: ClassroomSessionId): ClassroomSnapshot | null;
   command(
     sessionId: ClassroomSessionId,
@@ -35,6 +37,8 @@ type PlaylistEntry = {
 
 type PlaylistSession = {
   id: ClassroomSessionId;
+  /** Every lesson queued behind the first one runs in the mode the playlist was created in. */
+  mode: SessionMode;
   entries: PlaylistEntry[];
   version: number;
   stopped: boolean;
@@ -87,7 +91,7 @@ function playlistView(
     return {
       ...identity,
       kind: "failed",
-      message: snapshot.warning ?? "The lesson could not be prepared.",
+      message: snapshot.warning ?? t("server.prepareFailedPlain"),
     };
   }
   if (snapshot.playback.kind === "playing") {
@@ -108,7 +112,7 @@ function playlistView(
     readyScenes: snapshot.scenes.filter(
       (scene) => scene.kind === "ready" || scene.kind === "playing" || scene.kind === "played",
     ).length,
-    targetScenes: snapshot.lesson?.targetSceneCount ?? 12,
+    targetScenes: snapshot.lesson?.targetSceneCount ?? snapshot.scenes.length,
   };
 }
 
@@ -152,12 +156,13 @@ export class ClassroomPlaylistRuntime {
 
   constructor(private readonly worker: ClassroomWorkerRuntime) {}
 
-  create(input: { sessionId: ClassroomSessionId }): ClassroomSnapshot {
+  create(input: { sessionId: ClassroomSessionId; mode: SessionMode }): ClassroomSnapshot {
     const existing = this.sessions.get(input.sessionId);
     if (existing) return this.snapshot(existing);
     this.worker.create(input);
     const session: PlaylistSession = {
       id: input.sessionId,
+      mode: input.mode,
       entries: [
         {
           sessionId: input.sessionId,
@@ -222,7 +227,7 @@ export class ClassroomPlaylistRuntime {
               id: childCommandId(command.id, `stop-${index + 1}`),
             });
           } else if (index > 0) {
-            entry.cancelledMessage = "Stopped before this queued lesson began generating.";
+            entry.cancelledMessage = t("server.stoppedBeforeQueued");
           }
         }
         session.version += 1;
@@ -240,6 +245,17 @@ export class ClassroomPlaylistRuntime {
     session.handledCommands.set(command.id, outcome);
     this.schedule(session);
     return { kind: "snapshot", snapshot: this.snapshot(session) };
+  }
+
+  /** True while any lesson in any playlist is planning, generating or playing (or draining). */
+  anyActive(): boolean {
+    for (const session of this.sessions.values()) {
+      for (const snapshot of this.workerSnapshots(session)) {
+        const kind = snapshot.production.kind;
+        if (kind === "preparing" || kind === "teaching" || kind === "draining") return true;
+      }
+    }
+    return false;
   }
 
   async clear(sessionId: ClassroomSessionId): Promise<boolean> {
@@ -272,11 +288,11 @@ export class ClassroomPlaylistRuntime {
       .slice(activeIndex + 1)
       .filter((entry) => !entry.cancelledMessage).length;
     if (!session.entries[0]?.started) {
-      session.warning = "Start the current lesson before adding another one.";
+      session.warning = t("server.startCurrentFirst");
     } else if (session.stopped) {
-      session.warning = "This playlist is stopping and cannot accept another lesson.";
+      session.warning = t("server.playlistStopping");
     } else if (queuedCount >= CLASSROOM_CONFIG.maxQueuedLessons) {
-      session.warning = `The local playlist holds ${CLASSROOM_CONFIG.maxQueuedLessons} upcoming lessons at a time.`;
+      session.warning = t("server.playlistFull", { count: CLASSROOM_CONFIG.maxQueuedLessons });
     } else if (
       session.entries.slice(activeIndex).some(
         (entry) =>
@@ -284,12 +300,12 @@ export class ClassroomPlaylistRuntime {
           entry.topic?.toLowerCase() === command.topic.toLowerCase(),
       )
     ) {
-      session.warning = "That lesson is already in the playlist.";
+      session.warning = t("server.alreadyQueued");
     } else {
       const childId = toClassroomSessionId(
         `playlist-child-${randomUUID()}`,
       );
-      this.worker.create({ sessionId: childId });
+      this.worker.create({ sessionId: childId, mode: session.mode });
       session.entries.push({
         sessionId: childId,
         topic: command.topic,

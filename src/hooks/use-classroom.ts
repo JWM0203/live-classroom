@@ -7,6 +7,9 @@ import {
   toCommandId,
 } from "@/lib/classroom-boundaries";
 import { CLASSROOM_CONFIG } from "@/lib/classroom-config";
+import type { SessionMode } from "@/lib/classroom-contract";
+import { t } from "@/lib/i18n";
+import { playbackRunway } from "@/lib/playback-runway";
 import type {
   ClassroomSessionId,
   ClassroomSnapshot,
@@ -18,26 +21,33 @@ import type {
   PlayableSegment,
 } from "@/lib/classroom-types";
 
-const SESSION_STORAGE_KEY = "tung-classroom-session-v1";
+// One key per entrance: /replay and /live must never resume each other's session, because a session's
+// mode is fixed when it is created and the server refuses to reinterpret it.
+const SESSION_STORAGE_KEY_PREFIX = "tung-classroom-session-v1";
+
+function sessionStorageKey(mode: SessionMode): string {
+  return `${SESSION_STORAGE_KEY_PREFIX}:${mode}`;
+}
 
 function newSafeId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID()}`;
 }
 
-function initialSessionId(): ClassroomSessionId {
+function initialSessionId(mode: SessionMode): ClassroomSessionId {
+  const key = sessionStorageKey(mode);
   if (typeof window !== "undefined") {
-    const stored = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+    const stored = window.sessionStorage.getItem(key);
     if (stored) {
       try {
         return toClassroomSessionId(stored);
       } catch {
-        window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+        window.sessionStorage.removeItem(key);
       }
     }
   }
   const created = toClassroomSessionId(newSafeId("classroom"));
   if (typeof window !== "undefined") {
-    window.sessionStorage.setItem(SESSION_STORAGE_KEY, created);
+    window.sessionStorage.setItem(key, created);
   }
   return created;
 }
@@ -61,10 +71,13 @@ function toClientSegment(segment: PlayableSegment): ClientPlaybackSegment {
   };
 }
 
-export function useClassroom() {
-  const [sessionId, setSessionId] = useState<ClassroomSessionId>(initialSessionId);
+export function useClassroom(mode: SessionMode) {
+  const [sessionId, setSessionId] = useState<ClassroomSessionId>(() => initialSessionId(mode));
   const [snapshot, setSnapshot] = useState<ClassroomSnapshot | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
+  // A refused create (409 LIVE_DISABLED, 400 MODE_REQUIRED, …) is the page's headline problem: it is
+  // kept apart from the poll error so the follow-up 404s cannot overwrite the server's reason.
+  const [createError, setCreateError] = useState<string | null>(null);
   const snapshotRef = useRef<ClassroomSnapshot | null>(null);
 
   const acceptSnapshot = useCallback((next: ClassroomSnapshot) => {
@@ -87,22 +100,28 @@ export function useClassroom() {
     const response = await fetch("/api/classroom", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ sessionId: id }),
+      body: JSON.stringify({ sessionId: id, mode }),
     });
     await readResponse(response);
-  }, [readResponse]);
+  }, [mode, readResponse]);
 
   useEffect(() => {
     let cancelled = false;
-    void createSession(sessionId).catch((error) => {
-      if (!cancelled) {
-        setConnectionError(error instanceof Error ? error.message : "The classroom could not be created.");
-      }
-    });
+    void createSession(sessionId)
+      .then(() => {
+        if (!cancelled) setCreateError(null);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setCreateError(error instanceof Error ? error.message : t("classroom.createFailed"));
+        }
+      });
     return () => { cancelled = true; };
   }, [createSession, sessionId]);
 
   useEffect(() => {
+    // A session the server refused does not exist: polling it would only replace its reason with 404s.
+    if (createError !== null) return;
     let cancelled = false;
     let timer: number | null = null;
     const poll = async () => {
@@ -111,7 +130,7 @@ export function useClassroom() {
         if (!cancelled) await readResponse(response);
       } catch (error) {
         if (!cancelled) {
-          setConnectionError(error instanceof Error ? error.message : "The classroom stopped responding.");
+          setConnectionError(error instanceof Error ? error.message : t("classroom.pollFailed"));
         }
       } finally {
         const current = snapshotRef.current;
@@ -130,7 +149,7 @@ export function useClassroom() {
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [readResponse, sessionId]);
+  }, [createError, readResponse, sessionId]);
 
   const postCommand = useCallback(async (
     command: Record<string, unknown>,
@@ -148,7 +167,7 @@ export function useClassroom() {
     try {
       return await postCommand(command);
     } catch (error) {
-      setConnectionError(error instanceof Error ? error.message : "The classroom command failed.");
+      setConnectionError(error instanceof Error ? error.message : t("classroom.commandFailed"));
       return null;
     }
   }, [postCommand]);
@@ -173,6 +192,7 @@ export function useClassroom() {
   const start = useCallback(async (input: {
     topic: string;
     durationSeconds: LessonDurationSeconds;
+    recordingId?: string;
   }) => {
     await send({ kind: "start", ...input, atMs: Date.now() });
   }, [send]);
@@ -191,7 +211,7 @@ export function useClassroom() {
     void postCommand(command, commandId).catch(() => {
       window.setTimeout(() => {
         void postCommand(command, commandId).catch((error) => {
-          setConnectionError(error instanceof Error ? error.message : "Playback state could not be reported.");
+          setConnectionError(error instanceof Error ? error.message : t("classroom.playbackReportFailed"));
         });
       }, 500);
     });
@@ -204,30 +224,23 @@ export function useClassroom() {
       // The stale session keeps draining server-side; the client still rotates to a fresh one.
     }
     const nextId = toClassroomSessionId(newSafeId("classroom"));
-    window.sessionStorage.setItem(SESSION_STORAGE_KEY, nextId);
+    window.sessionStorage.setItem(sessionStorageKey(mode), nextId);
     snapshotRef.current = null;
     setSnapshot(null);
+    setCreateError(null);
     setSessionId(nextId);
     try {
       await createSession(nextId);
     } catch (error) {
-      setConnectionError(error instanceof Error ? error.message : "The classroom could not be reset.");
+      setCreateError(error instanceof Error ? error.message : t("classroom.resetFailed"));
     }
-  }, [createSession, sessionId]);
+  }, [createSession, mode, sessionId]);
 
-  const nominalRunway = snapshot?.hasPlaybackBegun
-    ? 0
-    : snapshot?.policy.startupRunwayScenes ?? CLASSROOM_CONFIG.startupRunwayScenes;
-  const remainingPositions = snapshot?.scenes.filter(
-    (scene) => scene.kind === "generating" || scene.kind === "ready",
-  ).length ?? nominalRunway;
-  const requiredRunway = snapshot?.production.kind === "draining"
-    ? Math.min(nominalRunway, remainingPositions)
-    : nominalRunway;
+  const requiredRunway = playbackRunway(snapshot, CLASSROOM_CONFIG.startupRunwayScenes);
 
   return {
     snapshot,
-    connectionError,
+    connectionError: createError ?? connectionError,
     playlist,
     queuedLessonCount,
     suggestedTopics: snapshot?.lesson?.suggestedTopics ?? [],

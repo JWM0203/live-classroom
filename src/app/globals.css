@@ -12,7 +12,8 @@
   --muted: #6e624d;
   --line: rgba(33, 29, 22, 0.24);
   --shadow: 7px 7px 0 var(--ink);
-  --mono: var(--font-inconsolata), monospace;
+  /* Inconsolata ships Latin only; the CJK fallbacks keep Chinese in a matching system face. */
+  --mono: var(--font-inconsolata), "Noto Sans SC", "Microsoft YaHei", "PingFang SC", "Source Han Sans SC", monospace;
 }
 
 * { box-sizing: border-box; }
@@ -24,7 +25,7 @@ body {
     radial-gradient(circle at 11% 2%, rgba(255, 255, 255, .7), transparent 28rem),
     repeating-linear-gradient(0deg, rgba(33, 29, 22, .03) 0 1px, transparent 1px 4px),
     var(--paper);
-  font-family: var(--font-inconsolata), monospace;
+  font-family: var(--mono);
 }
 
 button, textarea { font: inherit; }
@@ -105,6 +106,7 @@ code, pre { font-family: var(--mono); }
   to { background-position: 0 5px, 7px -7px, 0 130%; }
 }
 .lesson-video { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; object-fit: cover; visibility: hidden; opacity: 0; }
+.lesson-video-cued { visibility: visible; opacity: 1; }
 .lesson-video-visible { z-index: 2; visibility: visible; opacity: 1; filter: brightness(.98) saturate(.96) contrast(1.03); }
 .classroom-placeholder { position: absolute; z-index: 1; inset: 0; overflow: hidden; background: var(--green-dark); }
 .lesson-card-fallback { position: absolute; z-index: 4; inset: 0; display: grid; place-items: center; align-content: center; gap: 11px; padding: 12%; text-align: center; background: var(--green-dark); }
@@ -161,8 +163,10 @@ button:disabled { cursor: not-allowed; opacity: .45; box-shadow: none; }
 
 
 
-/* Television stage */
-html, body { overflow: hidden; background: #2a1c12; }
+/* Television stage. Only the two session pages take over the viewport: the home screen is an ordinary
+   scrolling page on paper, so the dark full-bleed is scoped to the pages that actually paint a set. */
+html:has(.classroom-experience),
+body:has(.classroom-experience) { overflow: hidden; background: #2a1c12; }
 
 .classroom-experience {
   position: relative;
@@ -645,3 +649,409 @@ html, body { overflow: hidden; background: #2a1c12; }
 }
 .signoff-picks button:hover:not(:disabled) { border-color: #ffe6ae; background: rgba(46, 32, 18, .85); }
 .signoff-picks button:disabled { opacity: .5; cursor: default; }
+
+/* Simplified Chinese typography.
+   Upstream tracks small-caps Latin wide (.1em-.3em); CJK has no case and reads as loose, broken
+   text at that tracking, so it is neutralised. The program guide is read from across a classroom,
+   so nothing in it drops below 14px once the glyphs are Chinese. */
+html[lang="zh-CN"] .lobby-prompt h1,
+html[lang="zh-CN"] .guide-header strong,
+html[lang="zh-CN"] .guide-actions button,
+html[lang="zh-CN"] .guide-label,
+html[lang="zh-CN"] .guide-meta,
+html[lang="zh-CN"] .guide-queue small,
+html[lang="zh-CN"] .lesson-card-fallback span,
+html[lang="zh-CN"] .lesson-card-fallback small,
+html[lang="zh-CN"] .stage-message strong,
+html[lang="zh-CN"] .stage-message small,
+html[lang="zh-CN"] .sound-toggle,
+html[lang="zh-CN"] .surf-osd strong,
+html[lang="zh-CN"] .surf-osd small,
+html[lang="zh-CN"] .signoff-card strong,
+html[lang="zh-CN"] .signoff-card em,
+html[lang="zh-CN"] .signoff-card small,
+html[lang="zh-CN"] .signoff-label,
+html[lang="zh-CN"] .signoff-next small,
+html[lang="zh-CN"] .signoff-countdown button { letter-spacing: .02em; }
+
+html[lang="zh-CN"] .guide-actions button,
+html[lang="zh-CN"] .guide-label,
+html[lang="zh-CN"] .guide-meta,
+html[lang="zh-CN"] .guide-queue small,
+html[lang="zh-CN"] .guide-queue p,
+html[lang="zh-CN"] .guide-picks button,
+html[lang="zh-CN"] .guide-now small,
+html[lang="zh-CN"] .guide-empty,
+html[lang="zh-CN"] .guide-aired li,
+html[lang="zh-CN"] .guide-add input { font-size: 14px; }
+html[lang="zh-CN"] .guide-title { font-size: 16px; }
+html[lang="zh-CN"] .guide-now strong { font-size: 18px; }
+
+/* The CRT overlays use 7-9px Latin small caps; Chinese needs a floor of about 11px there. */
+html[lang="zh-CN"] .sound-toggle { font-size: 11px; }
+html[lang="zh-CN"] .stage-message small { font-size: 12px; }
+html[lang="zh-CN"] .surf-osd small { font-size: 11px; }
+html[lang="zh-CN"] .lesson-card-fallback span,
+html[lang="zh-CN"] .lesson-card-fallback small { font-size: 11px; }
+html[lang="zh-CN"] .signoff-label { font-size: 11px; }
+html[lang="zh-CN"] .signoff-card small { font-size: 13px; }
+html[lang="zh-CN"] .signoff-next small { font-size: 12px; }
+html[lang="zh-CN"] .signoff-countdown button { font-size: 11px; }
+
+/* Corner tools: language pill + settings button (bottom-left; the Next dev badge sits top-left). */
+.corner-tools {
+  position: fixed;
+  z-index: 60;
+  left: 14px;
+  bottom: 14px;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+@media (max-width: 700px) {
+  .corner-tools { left: 10px; bottom: auto; top: 10px; }
+}
+.language-toggle,
+.settings-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--paper-light);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 4px 4px 0 rgba(24, 16, 10, .7);
+}
+.language-toggle:hover, .settings-button:hover { transform: translateY(-1px); }
+.language-toggle:focus-visible, .settings-button:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.language-toggle span { opacity: .45; }
+.language-toggle .language-toggle-divider { opacity: .35; }
+.language-toggle .language-toggle-active { opacity: 1; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.settings-button-open { background: var(--ink); color: var(--cream); }
+
+/* Settings panel: the dark list look of a dev menu, in the classroom's type. */
+.settings-root { position: relative; }
+.settings-panel {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  width: min(360px, calc(100vw - 28px));
+  padding: 6px 0;
+  border: 1px solid rgba(255, 249, 223, .18);
+  border-radius: 14px;
+  background: rgba(14, 12, 10, .96);
+  color: var(--cream);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, .55);
+  font-family: var(--mono);
+}
+@media (max-width: 700px) {
+  .settings-panel { bottom: auto; top: calc(100% + 10px); }
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  border-top: 1px solid rgba(255, 249, 223, .08);
+  font-size: 15px;
+}
+.settings-row:first-child { border-top: 0; }
+.settings-row-stacked { flex-direction: column; align-items: flex-start; gap: 6px; }
+.settings-row-muted .settings-label { opacity: .7; }
+.settings-label { font-weight: 700; }
+.settings-value { color: rgba(255, 249, 223, .72); text-align: right; }
+.settings-row-stacked .settings-value { text-align: left; }
+.settings-hint { font-size: 12px; line-height: 1.5; color: rgba(255, 249, 223, .55); }
+.settings-choices { display: inline-flex; gap: 6px; }
+.settings-choice {
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 249, 223, .28);
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 249, 223, .72);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.settings-choice-active { background: var(--cream); color: var(--ink); border-color: var(--cream); font-weight: 700; }
+.settings-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px 3px 3px;
+  border: 1px solid rgba(255, 249, 223, .28);
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 249, 223, .72);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.settings-switch-knob {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(255, 249, 223, .35);
+  transition: background .15s;
+}
+.settings-switch-on { border-color: var(--mustard); color: var(--cream); }
+.settings-switch-on .settings-switch-knob { background: var(--mustard); }
+
+/* Status panel: server-reported phase, scene counts, buffer and cost. */
+.status-panel {
+  position: fixed;
+  z-index: 55;
+  left: 14px;
+  top: 60px;
+  width: min(360px, calc(100vw - 28px));
+  padding: 12px 16px;
+  border: 2px solid var(--ink);
+  background: rgba(255, 247, 217, .94);
+  color: var(--ink);
+  box-shadow: 5px 5px 0 rgba(24, 16, 10, .7);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+@media (max-width: 700px) {
+  .status-panel { left: 10px; top: 58px; }
+}
+.status-title { margin: 0 0 8px; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; }
+html[lang="zh-CN"] .status-title { letter-spacing: 0; }
+.status-list { margin: 0; }
+.status-row { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.status-row dt { color: var(--muted); }
+.status-row dd { margin: 0; font-weight: 700; text-align: right; }
+
+/* Confirmation block: the cost is stated once per tab before the first paid lesson. */
+.settings-primary,
+.settings-secondary {
+  padding: 7px 12px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.settings-primary { border: 1px solid var(--mustard); background: var(--mustard); color: var(--ink); }
+.settings-primary[disabled] { opacity: .45; cursor: default; }
+.settings-secondary { border: 1px solid rgba(255, 249, 223, .3); background: transparent; color: var(--cream); }
+
+/* Home: two doors instead of a mode switch. */
+.home-page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 32px 24px 96px;
+}
+.home-inner { display: grid; gap: 26px; width: min(1040px, 100%); margin: 0 auto; }
+.home-head { display: flex; gap: 18px; align-items: flex-end; }
+.home-head-text { display: grid; flex: 1; gap: 6px; min-width: 0; padding-bottom: 4px; }
+.home-head h1 { margin: 0; font-size: clamp(28px, 3.4vw, 44px); letter-spacing: -.03em; line-height: 1.05; }
+.home-head p { margin: 0; max-width: 64ch; color: var(--muted); font-size: 15px; line-height: 1.5; }
+.home-doors { display: grid; gap: 20px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 760px) {
+  .home-doors { grid-template-columns: minmax(0, 1fr); }
+  .home-page { justify-content: flex-start; padding-top: 72px; }
+}
+.door {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-height: 232px;
+  padding: 28px 26px;
+  border: 3px solid var(--ink);
+  background: var(--cream);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  text-decoration: none;
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+.door:hover { transform: translate(-3px, -3px); box-shadow: 10px 10px 0 var(--ink); }
+.door:focus-visible { outline: 4px solid var(--blue); outline-offset: 3px; }
+.door-replay { background: var(--paper-light); }
+.door-live { background: #ffeec4; }
+.door-title { font-size: clamp(24px, 2.6vw, 34px); font-weight: 800; letter-spacing: -.02em; line-height: 1.15; }
+.door-description { margin: 0; color: var(--ink); font-size: 15px; line-height: 1.55; opacity: .82; }
+.door-status {
+  justify-self: start;
+  margin-top: auto;
+  padding: 5px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--mustard);
+  font-size: 13px;
+  font-weight: 700;
+}
+.door-status-blocked { border-color: #962f25; background: #ffd9bd; color: #732019; }
+.door-disabled { opacity: .62; box-shadow: 4px 4px 0 rgba(33, 29, 22, .45); cursor: not-allowed; }
+.door-disabled:hover { transform: none; box-shadow: 4px 4px 0 rgba(33, 29, 22, .45); }
+
+/* Corner tools: the home link sits left of the language pill on the two session pages. */
+.home-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--paper-light);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  text-decoration: none;
+  box-shadow: 4px 4px 0 rgba(24, 16, 10, .7);
+}
+.home-link:hover { transform: translateY(-1px); }
+.home-link:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+
+/* Replay library: every saved recording, grouped by what it actually is. A card carries a 160×90
+   poster frame, so the lobby column is wider here than it is for the one-line topic composer. */
+@media (min-width: 701px) {
+  .lobby-overlay:has(.library) { width: min(640px, 50vw); }
+}
+.replay-lobby { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.replay-hint { margin: 0; font-size: 13px; line-height: 1.5; color: rgba(255, 249, 223, .72); }
+.replay-empty { margin: 0; padding: 12px 14px; border: 1px dashed rgba(255, 249, 223, .35); border-radius: 10px; font-size: 13px; line-height: 1.6; color: rgba(255, 249, 223, .8); }
+.library-empty-link { color: var(--mustard); font-weight: 700; white-space: nowrap; }
+.library-toolbar { display: flex; flex: none; flex-wrap: wrap; gap: 8px; align-items: center; }
+.library-search {
+  flex: 1 1 190px;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid rgba(255, 246, 213, .26);
+  border-radius: 999px;
+  background: rgba(12, 9, 6, .82);
+  color: #fdf3d9;
+  font: inherit;
+  font-size: 14px;
+}
+.library-search:focus { outline: none; box-shadow: 0 0 0 2px rgba(227, 167, 42, .45); }
+.library-search::placeholder { color: rgba(255, 244, 216, .38); }
+.library-chips { display: inline-flex; flex: none; gap: 6px; }
+.library-chip {
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 249, 223, .28);
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 249, 223, .72);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.library-chip-active { border-color: var(--cream); background: var(--cream); color: var(--ink); font-weight: 700; }
+.library-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(212, 170, 100, .4) transparent;
+}
+/* minmax(0, …) so the column is not widened to the min-content of a one-line topic: the card must
+   stay inside the panel and let the topic ellipsize. */
+.library-section { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.library-list > li { min-width: 0; }
+.library-section-title { margin: 0; color: #fff5d6; font-size: 14px; font-weight: 800; letter-spacing: .04em; }
+.library-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.library-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: var(--paper-light);
+  color: var(--ink);
+  box-shadow: 4px 4px 0 rgba(24, 16, 10, .7);
+}
+.library-thumb {
+  flex: none;
+  overflow: hidden;
+  width: 160px;
+  height: 90px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  /* Shown until the browser has painted the metadata frame, and if it never can. */
+  background: linear-gradient(150deg, var(--green-dark), #17281f 62%, #0d1611);
+}
+.library-thumb-video { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.library-card-text { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+.library-card-title { font-size: 15px; line-height: 1.3; }
+.library-card-topic { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.library-tag {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(33, 29, 22, .06);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.library-tag-quiet { border-color: transparent; background: transparent; color: var(--muted); font-weight: 400; }
+.library-tag-warn { border-color: #962f25; background: #ffd9bd; color: #732019; }
+.replay-play {
+  flex: none;
+  padding: 10px 16px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--mustard);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.replay-play:hover { transform: translateY(-1px); }
+.replay-play[disabled] { opacity: .5; cursor: default; }
+@media (max-width: 700px) {
+  .library-card { flex-wrap: wrap; }
+  .library-thumb { width: 112px; height: 63px; }
+  .library-sections { max-height: none; }
+}
+
+/* Generate page: the running cost line and the once-per-tab confirmation under the composer. */
+.live-cost { margin: 0; color: rgba(255, 244, 216, .72); font-size: 12.5px; line-height: 1.5; }
+.live-confirm {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 2px solid var(--mustard);
+  border-radius: 12px;
+  background: rgba(46, 32, 18, .88);
+  color: var(--cream);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.live-confirm strong { font-size: 15px; }
+.live-confirm p { margin: 0; color: rgba(255, 249, 223, .82); }
+.live-confirm-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.guide-library-link {
+  flex: none;
+  padding: 9px 12px;
+  border: 1px solid rgba(255, 228, 168, .45);
+  border-radius: 10px;
+  background: rgba(46, 32, 18, .7);
+  color: #ffe6ae;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+}
+.guide-library-link:hover { border-color: #ffe6ae; background: rgba(46, 32, 18, .9); }

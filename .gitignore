@@ -6,4 +6,9 @@ npm-debug.log*
 *.tsbuildinfo
 
 # Archived lesson clips (large media)
-recordings/
+/recordings/
+
+# Local run state, cost ledger and test evidence with media
+.local/
+/reports/
+/小红书物料/

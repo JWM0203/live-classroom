@@ -1,134 +1,70 @@
+<div align="center">
+
 # Live Classroom
 
-A TV channel that teaches whatever you type. An LLM plans a one-minute lesson as twelve five-second
-beats, MiniMax H3 Max Turbo renders each beat as a 1970s-style educational cartoon just before it airs, and
-the clips play on a CRT inside a 3D classroom with a program guide for queueing what's next.
+Give Seal a question. Watch the first scenes in a 3D classroom while the rest of the lesson renders.
 
-![The classroom lobby](docs/lobby.jpg)
+[![GitHub](https://img.shields.io/badge/GitHub-JWM0203%2Flive--classroom-163651?style=flat-square&logo=github)](https://github.com/JWM0203/live-classroom) [![MIT](https://img.shields.io/badge/license-MIT-19775e?style=flat-square)](LICENSE) [![Node](https://img.shields.io/badge/Node.js-22.6%2B-377490?style=flat-square)](package.json)
 
-The teacher is Tung Tung Tung Sahur — a fan rendition of the viral meme character. He lives in
-exactly two places, so swapping in your own teacher is a two-file change:
-edit the `TEACHER` object in `src/lib/classroom-config.ts` (name, show name, voice, and the
-numbered character sheet — keep it as short numbered lines; fal's prompt rewriter copies lists
-verbatim but compresses prose) and replace the sprite at `public/tung-standing.png`
-(`scripts/generate-tung-sprite.mjs` redraws one from any reference image).
+**English** · [简体中文](README.zh-CN.md) · [Try the sample](#play-the-sample) · [Generate a lesson](#teach-a-new-topic)
 
-## Run it
+</div>
 
-Requirements: Node 22.6+ (`.nvmrc`), a [fal.ai](https://fal.ai) key, and ideally a Gemini key.
+![Seal explaining an IP address in a generated lesson clip](docs/media/lesson.gif)
 
-```bash
-npm install
-cp .env.example .env.local   # then fill in FAL_KEY (required) and GEMINI_API_KEY (recommended)
-npm run dev                  # http://localhost:3000
-```
+*Excerpt from a lesson on IP addresses and subnet masks.* [Play the five-second clip with its original Mandarin audio](examples/ip-address/scene-01.mp4)
 
-Type a topic, press enter, and the TV tunes in. **Every lesson costs real money** — see below —
-so the app never starts a lesson without you typing one.
+## Play the sample
 
-### Keys
-
-| Key | Used for | Required |
-|---|---|---|
-| `FAL_KEY` | H3 Max video rendering (all clips) | yes |
-| `GEMINI_API_KEY` | Lesson planning (~4.5 s per lesson with `gemini-3.1-flash-lite`) | recommended |
-| `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | Planning fallbacks, tried in that order after Gemini; fal's own LLM router is the last resort | no |
-| `OPENAI_API_KEY` | Also renders the "Thanks for watching" end card with `gpt-image-2` | no |
-| `OPENAI_BASE_URL` | Points the OpenAI planner route at any OpenAI-compatible server — OpenRouter, Groq, a proxy, or a local model via Ollama / LM Studio | no |
-
-Per-provider model overrides live in `.env.example`. Planning always uses the first configured
-provider from the top; video always uses fal.
-
-### What a lesson costs
-
-One lesson is one lesson-planning call (about a cent) plus **twelve five-second clips rendered at
-480p** — multiply fal's current per-second 480p rate on the
-[H3 Max Turbo pricing page](https://fal.ai/models/minimax/h3-max-turbo/text-to-video) by 60 seconds
-for the cost of a lesson. fal's billing is the source of truth. Failed renders are not billed and are
-retried once. `CLASSROOM_CONFIG.localCeilingCents` in `src/lib/classroom-config.ts`
-caps what one session may spend.
-
-`SAVE_RECORDINGS=1` (the default) writes every rendered clip, its prompt, and fal's rewritten prompt
-to `recordings/<sessionId>/` so nothing is lost when the dev server restarts. The folder is
-git-ignored.
-
-## How it works
-
-```
-topic ──► planner (Gemini) ──► 12 beats ──► H3 Max Turbo, just in time ──► runway ──► CRT in the classroom
-                                                 ▲                                    │
-                                                 └──── program guide queues the next lesson ◄──┘
-```
-
-- **Planning** (`src/server/lesson-producer.ts`) makes one LLM call that writes narration and a
-  visual beat for all twelve scenes. There is no per-scene LLM call.
-- **Rendering** (`src/server/fal.ts`, `classroom-runtime.ts`) keeps a small runway of clips ahead
-  of playback: two clips must be decoded before the lesson starts, then production stays two to
-  four scenes ahead and recovers toward six after an underrun. Two renders run concurrently.
-- **Prompts** (`src/lib/classroom-config.ts`) are written for fal's prompt rewriter, not the video
-  model: H3 Max always paraphrases the prompt before rendering, and long prose descriptions lose
-  details every scene. The teacher is therefore an eleven-line numbered character sheet the
-  rewriter copies verbatim. `compileH3ScenePrompt` assembles sheet + scene + voice + style.
-- **Playback** (`src/components/lesson-deck.tsx`) assigns fal's CDN URLs straight to reusable
-  `<video>` elements, holds the first frame until it is painted, and layers the tuning static,
-  colour bars, and sign-off card on top. One soundtrack loops continuously across lessons.
-- **Playlist** (`classroom-playlist-runtime.ts`) runs queued lessons as child sessions that share
-  one playback runway, so the next lesson is already rendering while the current one airs. If
-  nothing is queued, the sign-off card auto-advances to the first suggested follow-up after ten
-  seconds.
-- **The set** (`src/components/set/`) is hand-built with react-three-fiber: procedural textures,
-  furniture, the CRT and AV cart, and set dressing.
-
-## Deploying
-
-There is no database, queue, or separate worker process — the lesson runtime is an in-memory
-singleton inside the Next.js server, and fal is called over HTTPS. That means it runs anywhere a
-single long-lived Node process runs (`npm run dev`, or `npm run build && npm start` on a VM,
-Fly, Railway, etc.) and it does **not** work on serverless platforms: on Vercel-style deployments
-each invocation gets a fresh process, so sessions and in-flight renders evaporate between requests.
-Recordings also write to the local filesystem. One process, one disk.
-
-## Prompt debugging
-
-The single most useful thing to know: look at what fal *actually* rendered from, not what you sent.
+Install Node.js 22.6 or later and use a desktop browser with WebGL. The bundled classroom excerpt plays locally without API credentials.
 
 ```bash
-node scripts/expanded-prompts.mjs <sessionId>               # rewritten prompt per scene + which
-                                                            # character-sheet lines survived
-node --experimental-strip-types scripts/probe-h3-expansion.mjs ["beat"] ["line"]
-                                                            # render ONE clip (paid) with the current
-                                                            # prompt and print its expansion
-node scripts/probe-planner-narration.mjs "topic"            # run the planner (~1¢), flag narration
-                                                            # that breaks character
-node scripts/bench-planner.mjs                              # planner latency across providers
+git clone https://github.com/JWM0203/live-classroom.git
+cd live-classroom
+npm ci
+npm run demo:install
+npm run dev -- --hostname 127.0.0.1
 ```
 
-Session ids appear in the dev-server log; `recordings/<sessionId>/scene-NN.json` holds the same
-data for finished lessons.
+Open the [local course library](http://localhost:3000/replay) and play the card titled **IP 地址如何标识网络设备**. The import command copies one clip and its caption into `recordings/sample-ip-address/`. Use the settings panel to switch the interface to English.
 
-## Scripts
+| Find a lesson in the library | Watch it on the classroom screen |
+|:---:|:---:|
+| ![Replay library](docs/media/library.jpg) | ![A local clip playing in the classroom](docs/media/playing.jpg) |
 
-| Command | What it does |
+## Teach a new topic
+
+During a networking lab, ask “How do two computers on the same switch decide whether to talk directly?” Enter the question on `/live`, review the estimate and confirm the first generation request. The planner writes twelve five-second scenes for a one-minute lesson. Playback starts when the initial scenes are ready, while later scenes render in the background. Render and download times affect playback.
+
+![Preparing a topic in the classroom](docs/media/create.jpg)
+
+1. Copy `.env.example` to `.env.local` and enter your own `FAL_KEY`. Optionally add `GEMINI_API_KEY` for planning. Other planner routes and model overrides are listed in the [configuration template](.env.example).
+2. Restart the server and open the [local lesson builder](http://localhost:3000/live). Each one-minute lesson requests twelve MiniMax H3 Max Turbo video clips through fal, plus planning. Check the [provider’s current pricing](https://fal.ai/models/minimax/h3-max-turbo/text-to-video) before starting.
+3. By default, the server downloads each rendered clip once for local playback and later replay. If a download fails, the current session falls back to the provider URL.
+
+## Classroom settings
+
+| Goal | Setting |
 |---|---|
-| `npm run dev` / `build` / `start` | Next.js app |
-| `npm run typecheck`, `lint`, `test` | Static gates CI runs |
-| `npm run verify` | No-spend smoke test against a production build (run `npm run build` first) |
-| `npm run soundtrack` | Regenerates the classroom loop in `public/audio/` |
-| `node scripts/generate-tung-sprite.mjs <reference> [flatten]` | Redraws the teacher sprite from a reference image (OpenAI Images) |
-| `node scripts/generate-posters.mjs` | Regenerates the classroom posters (OpenAI Images) |
+| Run a replay-only station | Set `CLASSROOM_DISABLE_LIVE=1` and restart |
+| Change language | Switch the interface in Settings. Set `CLASSROOM_LANGUAGE=en` and restart for English narration |
+| Archive clips or configure their download path | `SAVE_RECORDINGS=1` by default. Downloads respect `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` |
+| Start on Windows | Copy the environment template first. Double-click `start-classroom.bat`, or run `start-classroom.bat check` for diagnostics |
 
-## Layout
+### Deployment and development
 
+Run one long-lived Node.js process with a writable disk. Sessions live in memory and end on restart. Keep the paid builder local or put it behind access control. Live generation sends lesson text and prompts to the configured providers. Sample replay reads local files.
+
+```bash
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm run verify
 ```
-src/app/                 Next.js routes (page, /api/classroom, /api/signoff-image)
-src/components/          classroom.tsx (lobby + program guide), lesson-deck.tsx (the TV), set/ (3D)
-src/hooks/               polling client, continuous soundtrack
-src/lib/                 config + prompts, types, boundary parsing
-src/server/              planner, fal client, lesson runtime, playlist runtime, archiving
-scripts/                 generators and prompt-debugging probes
-```
 
-## License
+The smoke test starts the production build with a blank key and checks that paid work is blocked. See [classroom configuration](src/lib/classroom-config.ts) for the seal character sheet, narration and scene prompts, and [clip storage](src/server/clip-store.ts) for local media delivery.
 
-MIT. Tung Tung Tung Sahur is a viral meme character not created by this project; the rendition here
-is unaffiliated fan art.
+## Credits and license
+
+Based on [internetphysics/live-classroom](https://github.com/internetphysics/live-classroom), which introduced just-in-time lesson rendering and the 3D classroom. This fork adds the seal presenter, Mandarin lessons, bilingual UI, a replay library, cost confirmation and local clip delivery. The upstream copyright notice is preserved under the [MIT License](LICENSE).

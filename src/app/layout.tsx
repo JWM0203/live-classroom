@@ -1,6 +1,11 @@
 import type { Metadata } from "next";
 import { Inconsolata } from "next/font/google";
+import { LOCALE, t } from "@/lib/i18n";
 import "./globals.css";
+import "./campus.css";
+import "./campus-workspace.css";
+import "./campus-scene.css";
+import { ThemeController } from "@/components/theme-controller";
 
 const inconsolata = Inconsolata({
   subsets: ["latin"],
@@ -8,14 +13,14 @@ const inconsolata = Inconsolata({
 });
 
 export const metadata: Metadata = {
-  title: "Live Classroom",
-  description: "A live TV channel of 1970s-cartoon lessons generated with MiniMax H3 Max, with a program guide for queueing what plays next.",
+  title: t("ui.brand"),
+  description: t("ui.homeIntro"),
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html className={inconsolata.variable} lang="en">
-      <body>{children}</body>
+    <html className={inconsolata.variable} lang={LOCALE} data-theme="classroom-lab">
+      <body><ThemeController />{children}</body>
     </html>
   );
 }

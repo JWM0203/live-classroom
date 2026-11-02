@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { CLASSROOM_CONFIG, CLASSROOM_POLICY } from "@/lib/classroom-config";
 import { toEffectId, toSceneId } from "@/lib/classroom-boundaries";
+import { t } from "@/lib/i18n";
+import type { SessionMode } from "@/lib/classroom-contract";
 import type {
   ClassroomCommand,
   ClassroomMetrics,
+  ClassroomPolicy,
   ClassroomSessionId,
   ClassroomSnapshot,
   CommandId,
@@ -26,9 +29,13 @@ import type {
 
 type InternalSession = {
   id: ClassroomSessionId;
+  /** Fixed when the session is created; a lesson never straddles two modes. */
+  mode: SessionMode;
   version: number;
   epoch: number;
   topic: string | null;
+  /** Replay only: which recordings/<id> this session plays. Chosen per `start`. */
+  recordingId: ClassroomSessionId | null;
   lesson: LessonPlan | null;
   ledger: LessonLedger | null;
   production: ProductionState;
@@ -49,13 +56,20 @@ type InternalSession = {
   pumping: boolean;
 };
 
+/**
+ * The runtime is mode-agnostic: every call says which mode the calling session runs in, and the
+ * dependency set dispatches. There is no server-wide mode any more.
+ */
 export type ClassroomRuntimeDependencies = Readonly<{
-  configured(): boolean;
-  fixture(): boolean;
+  configured(mode: SessionMode): boolean;
+  fixture(mode: SessionMode): boolean;
   prepare(input: {
     sessionId: ClassroomSessionId;
+    mode: SessionMode;
     topic: string;
     durationSeconds: LessonDurationSeconds;
+    /** Replay only: the recording chosen in the lobby. */
+    recordingId?: ClassroomSessionId;
   }): Promise<PreparationResult>;
   compile(input: {
     lesson: LessonPlan;
@@ -65,8 +79,11 @@ export type ClassroomRuntimeDependencies = Readonly<{
   }): ValidatedScenePlan;
   render(input: {
     sessionId: ClassroomSessionId;
+    mode: SessionMode;
     sceneId: SceneId;
     plan: ValidatedScenePlan;
+    /** Replay only: the recording the session is playing, so the clip is read from the right folder. */
+    recordingId?: ClassroomSessionId;
   }): Promise<RenderResult>;
   clear(sessionId: ClassroomSessionId): Promise<void>;
 }>;
@@ -116,7 +133,13 @@ function phaseFor(session: InternalSession): ClassroomSnapshot["phase"] {
   if (session.production.kind === "closed" || session.playback.kind === "ended") return "complete";
   if (session.playback.kind === "playing") return "live";
   if (session.playback.kind === "buffering") return "buffering";
-  if (session.production.kind === "draining") return "draining";
+  if (session.production.kind === "draining") {
+    // "Draining" describes the producer, not the viewer. A short lesson commits every beat before
+    // the first frame plays, and the room is still priming until that frame arrives.
+    return session.production.reason === "lesson-complete" && session.playback.kind === "priming"
+      ? "priming"
+      : "draining";
+  }
   return "priming";
 }
 
@@ -156,6 +179,28 @@ function metricsFor(session: InternalSession): ClassroomMetrics {
   };
 }
 
+// Replay plays files that are already on disk, so it books nothing against the local ceiling;
+// a live session keeps upstream's per-attempt estimates.
+function costScale(session: InternalSession): number {
+  return session.mode === "replay" ? 0 : 1;
+}
+
+/**
+ * The runway the client must see filled before playback starts, never longer than the lesson: a
+ * one-scene lesson has to start playing after one ready scene, not wait for a second that will
+ * never come.
+ */
+function policyFor(session: InternalSession): ClassroomPolicy {
+  const target = session.lesson?.targetSceneCount;
+  if (target === undefined) return CLASSROOM_POLICY;
+  return {
+    ...CLASSROOM_POLICY,
+    startupRunwayScenes: Math.min(CLASSROOM_POLICY.startupRunwayScenes, target),
+    steadyRunwayScenes: Math.min(CLASSROOM_POLICY.steadyRunwayScenes, target),
+    recoveryRunwayScenes: Math.min(CLASSROOM_POLICY.recoveryRunwayScenes, target),
+  };
+}
+
 function promptOf(scene: SceneView | undefined): Prompt | null {
   if (
     scene?.kind === "generating" ||
@@ -173,14 +218,16 @@ export class ClassroomRuntime {
 
   constructor(private readonly dependencies: ClassroomRuntimeDependencies) {}
 
-  create(input: { sessionId: ClassroomSessionId }): ClassroomSnapshot {
+  create(input: { sessionId: ClassroomSessionId; mode: SessionMode }): ClassroomSnapshot {
     const existing = this.sessions.get(input.sessionId);
     if (existing) return this.snapshot(existing);
     const session: InternalSession = {
       id: input.sessionId,
+      mode: input.mode,
       version: 0,
       epoch: 0,
       topic: null,
+      recordingId: null,
       lesson: null,
       ledger: null,
       production: { kind: "idle" },
@@ -218,7 +265,13 @@ export class ClassroomRuntime {
     let outcome: CommandOutcome;
     switch (command.kind) {
       case "start":
-        outcome = this.start(session, command.topic, command.durationSeconds, command.atMs);
+        outcome = this.start(
+          session,
+          command.topic,
+          command.durationSeconds,
+          command.atMs,
+          command.recordingId,
+        );
         break;
       case "queue-lesson":
         outcome = { kind: "snapshot", snapshot: this.snapshot(session) };
@@ -257,25 +310,38 @@ export class ClassroomRuntime {
     topic: string,
     durationSeconds: LessonDurationSeconds,
     atMs: number,
+    recordingId?: ClassroomSessionId,
   ): CommandOutcome {
     if (session.production.kind !== "idle") {
-      session.warning = "This lesson has already started. Choose New lesson for another topic.";
+      session.warning = t("server.alreadyStarted");
       this.touch(session);
       return { kind: "snapshot", snapshot: this.snapshot(session) };
     }
-    if (!this.dependencies.configured()) {
-      session.warning = "FAL_KEY is missing. Add it to .env.local and restart the local app.";
+    // A replay session has nothing to play until the lobby names a recording; refuse exactly like a
+    // missing key, before any work is admitted. In a live session `recordingId` means nothing.
+    const chosenRecording = session.mode === "replay" ? recordingId : undefined;
+    if (session.mode === "replay" && !chosenRecording) {
+      session.warning = t("server.replayNeedsRecording");
+      this.log(session, "error", session.warning, atMs);
+      this.touch(session);
+      return { kind: "snapshot", snapshot: this.snapshot(session) };
+    }
+    if (!this.dependencies.configured(session.mode)) {
+      session.warning = t("server.keyMissing");
       this.log(session, "error", session.warning, atMs);
       this.touch(session);
       return { kind: "snapshot", snapshot: this.snapshot(session) };
     }
     session.epoch += 1;
     session.topic = topic;
+    session.recordingId = chosenRecording ?? null;
     session.production = { kind: "preparing" };
     session.playback = { kind: "priming" };
     session.warning = null;
     session.estimatedSpendCents =
-      CLASSROOM_CONFIG.maxPlannerAttempts * CLASSROOM_CONFIG.planningAttemptCostCents;
+      CLASSROOM_CONFIG.maxPlannerAttempts *
+      CLASSROOM_CONFIG.planningAttemptCostCents *
+      costScale(session);
     this.log(
       session,
       "info",
@@ -291,7 +357,7 @@ export class ClassroomRuntime {
   private stop(session: InternalSession, atMs: number): CommandOutcome {
     if (session.production.kind === "preparing" || session.production.kind === "teaching") {
       session.production = { kind: "draining", reason: "user-stop" };
-      this.log(session, "warning", "Stopping after work already committed to providers.", atMs);
+      this.log(session, "warning", t("server.stoppingAfterCommitted"), atMs);
       this.touch(session);
       this.maybeClose(session);
     }
@@ -369,9 +435,19 @@ export class ClassroomRuntime {
     topic: string,
     durationSeconds: LessonDurationSeconds,
   ): Promise<void> {
+    const starting = this.sessions.get(sessionId);
+    if (!starting) return;
+    const mode = starting.mode;
+    const recordingId = starting.recordingId ?? undefined;
     let result: PreparationResult;
     try {
-      result = await this.dependencies.prepare({ sessionId, topic, durationSeconds });
+      result = await this.dependencies.prepare({
+        sessionId,
+        mode,
+        topic,
+        durationSeconds,
+        recordingId,
+      });
     } catch (error) {
       result = {
         ok: false,
@@ -383,11 +459,12 @@ export class ClassroomRuntime {
     if (!session || session.epoch !== epoch || session.production.kind !== "preparing") return;
     session.estimatedSpendCents -=
       (CLASSROOM_CONFIG.maxPlannerAttempts - result.plannerAttemptsUsed) *
-      CLASSROOM_CONFIG.planningAttemptCostCents;
+      CLASSROOM_CONFIG.planningAttemptCostCents *
+      costScale(session);
     if (!result.ok) {
       session.production = { kind: "draining", reason: "planning-failed" };
       session.playback = { kind: "ended", finalSceneNumber: null };
-      session.warning = `The lesson could not be prepared: ${result.message}`;
+      session.warning = t("server.prepareFailed", { message: result.message });
       this.log(session, "error", session.warning, Date.now());
       this.touch(session);
       return;
@@ -427,15 +504,10 @@ export class ClassroomRuntime {
           return;
         }
 
-        const target = session.hasPlaybackBegun
-          ? session.playback.kind === "buffering"
-            ? CLASSROOM_CONFIG.recoveryRunwayScenes
-            : CLASSROOM_CONFIG.steadyRunwayScenes
-          : CLASSROOM_CONFIG.startupProductionRunwayScenes;
-        const locked = session.scenes.filter(isLockedFuture).length;
-        if (locked >= target || activeVideoJobs(session) >= CLASSROOM_CONFIG.videoConcurrency) return;
-
-        if (session.ledger.nextStepIndex >= session.lesson.steps.length) {
+        // Completion is decided by the plan, not by the runway: a one-beat lesson is finished the
+        // moment its single beat is committed, however much runway the policy would have liked.
+        const uncommitted = session.lesson.steps.length - session.ledger.nextStepIndex;
+        if (uncommitted <= 0) {
           session.production = { kind: "draining", reason: "lesson-complete" };
           this.log(session, "info", "All lesson beats are committed.", Date.now());
           this.touch(session);
@@ -443,15 +515,25 @@ export class ClassroomRuntime {
           return;
         }
 
+        const nominalTarget = session.hasPlaybackBegun
+          ? session.playback.kind === "buffering"
+            ? CLASSROOM_CONFIG.recoveryRunwayScenes
+            : CLASSROOM_CONFIG.steadyRunwayScenes
+          : CLASSROOM_CONFIG.startupProductionRunwayScenes;
+        const locked = session.scenes.filter(isLockedFuture).length;
+        // Never aim past the end of the lesson: with one beat left there is one scene to build.
+        const target = Math.min(nominalTarget, locked + uncommitted);
+        if (locked >= target || activeVideoJobs(session) >= CLASSROOM_CONFIG.videoConcurrency) return;
+
         const step = session.lesson.steps[session.ledger.nextStepIndex];
         if (!step) return;
         const sceneNumber = committedThrough(session) + 1;
         const sceneId = newSceneId(sceneNumber);
         const purpose: ScenePurpose = { kind: "lesson", stepId: step.id };
-        const attemptEstimate = CLASSROOM_CONFIG.videoAttemptCostCents;
+        const attemptEstimate = CLASSROOM_CONFIG.videoAttemptCostCents * costScale(session);
         if (session.estimatedSpendCents + attemptEstimate > CLASSROOM_CONFIG.localCeilingCents) {
           session.production = { kind: "draining", reason: "user-stop" };
-          session.warning = "The private local generation ceiling was reached.";
+          session.warning = t("server.ceilingReached");
           this.log(session, "warning", session.warning, Date.now());
           this.touch(session);
           return;
@@ -474,7 +556,7 @@ export class ClassroomRuntime {
             message,
           });
           session.production = { kind: "draining", reason: "planning-failed" };
-          session.warning = `Scene ${sceneNumber} was rejected before H3: ${message}`;
+          session.warning = t("server.sceneRejected", { number: sceneNumber, message });
           this.log(session, "error", session.warning, Date.now());
           this.touch(session);
           return;
@@ -508,9 +590,17 @@ export class ClassroomRuntime {
     plan: ValidatedScenePlan,
   ): Promise<void> {
     const startedAtMs = Date.now();
+    const rendering = this.sessions.get(sessionId);
+    if (!rendering) return;
     let result: RenderResult;
     try {
-      result = await this.dependencies.render({ sessionId, sceneId, plan });
+      result = await this.dependencies.render({
+        sessionId,
+        mode: rendering.mode,
+        sceneId,
+        plan,
+        recordingId: rendering.recordingId ?? undefined,
+      });
     } catch (error) {
       result = {
         ok: false,
@@ -568,7 +658,11 @@ export class ClassroomRuntime {
       session,
       result.ok ? "info" : "warning",
       result.ok
-        ? `Scene ${scene.number} is ready in ${(generationTimeMs / 1_000).toFixed(1)}s.`
+        ? `Scene ${scene.number} is ready in ${(generationTimeMs / 1_000).toFixed(1)}s${
+            typeof result.timings.downloadMs === "number"
+              ? ` (stored locally in ${(result.timings.downloadMs / 1_000).toFixed(1)}s)`
+              : ""
+          }.`
         : `Scene ${scene.number} uses a local lesson card after H3 failed: ${result.message}`,
       Date.now(),
     );
@@ -643,8 +737,11 @@ export class ClassroomRuntime {
       id: session.id,
       version: session.version,
       epoch: session.epoch,
-      configured: this.dependencies.configured(),
-      fixture: this.dependencies.fixture(),
+      configured: this.dependencies.configured(session.mode),
+      fixture: this.dependencies.fixture(session.mode),
+      mode: session.mode,
+      // Kept for the client: a replay session can never bill anything.
+      paidAllowed: session.mode === "live",
       phase: phaseFor(session),
       topic: session.topic,
       lesson: session.lesson,
@@ -657,7 +754,7 @@ export class ClassroomRuntime {
       playing: playingSegment(session),
       currentPrompt: promptOf(playingScene),
       nextPrompt: promptOf(nextScene),
-      policy: CLASSROOM_POLICY,
+      policy: policyFor(session),
       metrics: metricsFor(session),
       warning: session.warning,
       logs: [...session.logs],
@@ -682,7 +779,7 @@ export class ClassroomRuntime {
           session.playback.kind !== "ended"
             ? {
                 readyScenes: readySegments(session).length,
-                targetScenes: session.lesson?.targetSceneCount ?? 12,
+                targetScenes: session.lesson?.targetSceneCount ?? session.scenes.length,
               }
             : {}),
         } as ClassroomSnapshot["playlist"][number],

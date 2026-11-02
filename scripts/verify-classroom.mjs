@@ -3,6 +3,7 @@
 // Run `npm run build` first; then `npm run verify`.
 import { spawn } from "node:child_process";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 
 const port = 3217;
 const baseUrl = `http://127.0.0.1:${port}`;
@@ -27,14 +28,22 @@ async function waitForServer() {
 
 // Spawned in its own process group so the whole tree (npm wrapper + next server) can be killed:
 // killing only the wrapper orphans the server on Linux and hangs CI on its open output pipes.
+// On Windows `spawn("npm")` is ENOENT (the launcher is npm.cmd, which Node refuses to spawn without a
+// shell), so run the Next.js bin directly with the current Node — no wrapper, nothing to orphan.
+const windows = process.platform === "win32";
+const nextBin = new URL("../node_modules/next/dist/bin/next", import.meta.url);
 const server = spawn(
-  "npm",
-  ["run", "start", "--", "-H", "127.0.0.1", "-p", String(port)],
+  windows ? process.execPath : "npm",
+  windows
+    ? [fileURLToPath(nextBin), "start", "-H", "127.0.0.1", "-p", String(port)]
+    : ["run", "start", "--", "-H", "127.0.0.1", "-p", String(port)],
   {
     cwd: process.cwd(),
+    // A blank key with a live session is the no-spend shape this script proves. Mode is a property
+    // of the session now, so it is chosen per request below, not through the environment.
     env: { ...process.env, PORT: String(port), FAL_KEY: "" },
     stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
+    detached: !windows,
   },
 );
 
@@ -48,16 +57,62 @@ try {
   const pageResponse = await fetch(baseUrl);
   const page = await pageResponse.text();
   check(pageResponse.status === 200, "home page responds with HTTP 200");
-  check(page.includes("What do you want to learn about?"), "home page renders the lobby");
+  // Task-based entrances, in either supported build-time locale.
+  const entranceHeadings = ["Teaching Classroom", "教学课堂"];
+  check(
+    entranceHeadings.some((heading) => page.includes(heading)),
+    "home page renders the entrance",
+  );
+  check(page.includes('href="/replay"') && page.includes('href="/live"'), "home links to both teaching tasks");
+  check(page.includes("<canvas"), "home includes the 3D classroom");
+
+  const replayResponse = await fetch(`${baseUrl}/replay`);
+  const replayPage = await replayResponse.text();
+  check(replayResponse.status === 200, "replay lobby responds with HTTP 200");
+  const lobbyPrompts = ["Course library", "课程库"];
+  check(lobbyPrompts.some((prompt) => replayPage.includes(prompt)), "replay lobby renders");
+  check(replayPage.includes("<canvas"), "the course library opens inside the 3D classroom");
+
+  const createResponsePage = await fetch(`${baseUrl}/live`);
+  const createPage = await createResponsePage.text();
+  check(createResponsePage.status === 200 && createPage.includes('id="lesson-topic"'), "lesson preparation renders without starting a lesson");
+  check(createPage.includes("<canvas"), "lesson preparation keeps the 3D classroom");
+  const welcomeResponse = await fetch(`${baseUrl}/welcome`);
+  const welcomePage = await welcomeResponse.text();
+  check(welcomeResponse.status === 200 && welcomePage.includes("assistant-explaining.png"), "welcome page renders the seal assistant");
+
+  const configResponse = await fetch(`${baseUrl}/api/classroom/config`);
+  const configBody = await configResponse.json();
+  check(configResponse.status === 200, "the config endpoint answers");
+  check(
+    configBody?.config?.keyConfigured === false && typeof configBody?.config?.pricing?.lessonUsd === "number",
+    "the config endpoint reports the blank key without leaking it",
+  );
+  check(
+    !JSON.stringify(configBody).toLowerCase().includes("fal_key") &&
+      !("key" in (configBody?.config ?? {})),
+    "the config endpoint never carries the key itself",
+  );
+
+  const modelessResponse = await fetch(`${baseUrl}/api/classroom`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ sessionId: "classroom-no-spend-modeless" }),
+  });
+  const modeless = await modelessResponse.json();
+  check(
+    modelessResponse.status === 400 && modeless?.error?.code === "MODE_REQUIRED",
+    "a create request without a mode is refused with MODE_REQUIRED",
+  );
 
   const sessionId = "classroom-no-spend-verification";
   const createResponse = await fetch(`${baseUrl}/api/classroom`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ sessionId }),
+    body: JSON.stringify({ sessionId, mode: "live" }),
   });
   const created = await createResponse.json();
-  check(createResponse.status === 200, "idle classroom session can be created");
+  check(createResponse.status === 200, "idle live session can be created");
   check(
     created?.outcome?.snapshot?.configured === false &&
       created?.outcome?.snapshot?.metrics?.estimatedSpendCents === 0,

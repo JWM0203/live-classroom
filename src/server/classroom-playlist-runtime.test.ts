@@ -18,6 +18,7 @@ import type {
   PlayableSegment,
   SceneView,
 } from "@/lib/classroom-types";
+import type { SessionMode } from "@/lib/classroom-contract";
 import {
   ClassroomPlaylistRuntime,
   type ClassroomWorkerRuntime,
@@ -69,13 +70,15 @@ function testLesson(topic: string): LessonPlan {
   };
 }
 
-function idleSnapshot(sessionId: ClassroomSessionId): ClassroomSnapshot {
+function idleSnapshot(sessionId: ClassroomSessionId, mode: SessionMode = "replay"): ClassroomSnapshot {
   return {
     id: sessionId,
     version: 0,
     epoch: 0,
     configured: true,
     fixture: true,
+    mode,
+    paidAllowed: mode === "live",
     phase: "idle",
     topic: null,
     lesson: null,
@@ -167,12 +170,14 @@ function providerCompleteSnapshot(
 
 class FakeWorker implements ClassroomWorkerRuntime {
   readonly calls: Array<Readonly<{ sessionId: ClassroomSessionId; command: ClassroomCommand }>> = [];
+  readonly createdModes: SessionMode[] = [];
   private readonly snapshots = new Map<ClassroomSessionId, ClassroomSnapshot>();
 
-  create(input: { sessionId: ClassroomSessionId }): ClassroomSnapshot {
+  create(input: { sessionId: ClassroomSessionId; mode: SessionMode }): ClassroomSnapshot {
     const existing = this.snapshots.get(input.sessionId);
     if (existing) return existing;
-    const snapshot = idleSnapshot(input.sessionId);
+    this.createdModes.push(input.mode);
+    const snapshot = idleSnapshot(input.sessionId, input.mode);
     this.snapshots.set(input.sessionId, snapshot);
     return snapshot;
   }
@@ -230,7 +235,7 @@ test("suggestions never create paid work until queue-lesson is explicit", () => 
   const worker = new FakeWorker();
   const runtime = new ClassroomPlaylistRuntime(worker);
   const sessionId = toClassroomSessionId("playlist-explicit-authorization");
-  runtime.create({ sessionId });
+  runtime.create({ sessionId, mode: "replay" });
   runtime.command(sessionId, {
     kind: "start",
     id: toCommandId("start-primary"),
@@ -246,7 +251,7 @@ test("a queued lesson waits for its predecessor's provider work", () => {
   const worker = new FakeWorker();
   const runtime = new ClassroomPlaylistRuntime(worker);
   const sessionId = toClassroomSessionId("playlist-sequential-generation");
-  runtime.create({ sessionId });
+  runtime.create({ sessionId, mode: "replay" });
   runtime.command(sessionId, {
     kind: "start",
     id: toCommandId("start-primary-sequential"),
@@ -276,7 +281,7 @@ test("cross-lesson playback advances as one server-owned handoff", () => {
   const worker = new FakeWorker();
   const runtime = new ClassroomPlaylistRuntime(worker);
   const sessionId = toClassroomSessionId("playlist-cross-worker-handoff");
-  runtime.create({ sessionId });
+  runtime.create({ sessionId, mode: "replay" });
   runtime.command(sessionId, {
     kind: "start",
     id: toCommandId("start-cross-worker"),
@@ -320,11 +325,32 @@ test("cross-lesson playback advances as one server-owned handoff", () => {
   );
 });
 
+test("a queued lesson inherits the playlist's mode", () => {
+  const worker = new FakeWorker();
+  const runtime = new ClassroomPlaylistRuntime(worker);
+  const sessionId = toClassroomSessionId("playlist-mode-inheritance");
+  runtime.create({ sessionId, mode: "live" });
+  runtime.command(sessionId, {
+    kind: "start",
+    id: toCommandId("start-mode-inheritance"),
+    topic: "Why does the Moon appear to change shape?",
+    durationSeconds: 60,
+    atMs: 1,
+  });
+  runtime.command(sessionId, {
+    kind: "queue-lesson",
+    id: toCommandId("queue-mode-inheritance"),
+    topic: "How are eclipses different from Moon phases?",
+    atMs: 2,
+  });
+  assert.deepEqual(worker.createdModes, ["live", "live"]);
+});
+
 test("watched history releases capacity for another queued lesson", () => {
   const worker = new FakeWorker();
   const runtime = new ClassroomPlaylistRuntime(worker);
   const sessionId = toClassroomSessionId("playlist-history-releases-capacity");
-  runtime.create({ sessionId });
+  runtime.create({ sessionId, mode: "replay" });
   runtime.command(sessionId, {
     kind: "start",
     id: toCommandId("start-history"),
